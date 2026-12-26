@@ -104,8 +104,34 @@ export function candidateFrom(result,currentTitle,options={}) {
   return {...value,title};
 }
 
+// 同一模型内完成格式反馈，只有模型调用和结果校验允许切换候选。
+async function decide(backend,selection,finalContext,title,options) {
+  let generated=await backend.generate(finalContext,selection),candidate;
+  try {candidate=candidateFrom(generated,title,options);}
+  catch(error) {
+    if(error.code!=="invalid_keep_title")throw error;
+    // keep 的原标题不符合统一结构：追加反馈重试一次，要求 rename
+    const firstUsage=generated.usage;
+    generated=await backend.generate({...finalContext,title_format_feedback:"原标题不符合规范，不能 keep；请返回 rename 与合法的类别 对象｜目标标题"},selection);
+    // 两次调用的用量按并集合计：只出现在首轮的键也计入，不能只遍历次轮
+    if(firstUsage&&generated.usage) {
+      const merged={...firstUsage};
+      for(const [key,value] of Object.entries(generated.usage))merged[key]=(merged[key]??0)+value;
+      generated.usage=merged;
+    }
+    try {
+      candidate=candidateFrom(generated,title,{...options,requireFormat:true});
+    }catch(retryError) {
+      // 纯问候/信息不足（如仅发送 hello）时 prompt 要求模型保持 keep 不臆造对象；二次仍确认 keep 则保留原标题待下轮再命名
+      if(retryError.code!=="invalid_keep_title")throw retryError;
+      candidate={action:"keep",title,reason:retryError.reason??parseSummaryObject(generated.text).reason};
+    }
+  }
+  return {generated,candidate};
+}
+
 // 一次完整的命名决策。apply=false 只预览；apply=true 执行改名并落状态。
-export async function runNaming({backend,selection,state={},apply=false,eventUserId,renameOptions={}}) {
+export async function runNaming({backend,selection,schedule=attempt=>attempt(selection),state={},apply=false,eventUserId,renameOptions={}}) {
   const before=await backend.read();
   if(before.archived||before.deleted)return{status:"archived",title:before.title};
   if(before.running)return{status:"running",title:before.title};
@@ -135,27 +161,7 @@ export async function runNaming({backend,selection,state={},apply=false,eventUse
     ...summarizeContext({turns:before.turns,projectHint:renameOptions.projectHint,maxTurns:renameOptions.maxTurns})
   };
   const finalContext=requireFormat?{...context,title_format_required:true}:context;
-  let generated=await backend.generate(finalContext,selection),candidate;
-  try {candidate=candidateFrom(generated,before.title,options);}
-  catch(error) {
-    if(error.code!=="invalid_keep_title")throw error;
-    // keep 的原标题不符合统一结构：追加反馈重试一次，要求 rename
-    const firstUsage=generated.usage;
-    generated=await backend.generate({...finalContext,title_format_feedback:"原标题不符合规范，不能 keep；请返回 rename 与合法的类别 对象｜目标标题"},selection);
-    // 两次调用的用量按并集合计：只出现在首轮的键也计入，不能只遍历次轮
-    if(firstUsage&&generated.usage) {
-      const merged={...firstUsage};
-      for(const [key,value] of Object.entries(generated.usage))merged[key]=(merged[key]??0)+value;
-      generated.usage=merged;
-    }
-    try {
-      candidate=candidateFrom(generated,before.title,{...options,requireFormat:true});
-    }catch(retryError) {
-      // 纯问候/信息不足（如仅发送 hello）时 prompt 要求模型保持 keep 不臆造对象；二次仍确认 keep 则保留原标题待下轮再命名
-      if(retryError.code!=="invalid_keep_title")throw retryError;
-      candidate={action:"keep",title:before.title,reason:retryError.reason??parseSummaryObject(generated.text).reason};
-    }
-  }
+  const {generated,candidate}=await schedule(selected=>decide(backend,selected,finalContext,before.title,options));
   const result={status:"preview",action:candidate.action,title:candidate.title,reason:candidate.reason,usage:generated.usage};
   if(!apply)return result;
   const fresh=await backend.read({fingerprintOnly:true});

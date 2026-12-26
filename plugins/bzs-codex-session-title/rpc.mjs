@@ -1,6 +1,9 @@
+import {readFileSync} from 'node:fs';
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {isAbsolute} from 'node:path';
+
+const {version} = JSON.parse(readFileSync(new URL('./.codex-plugin/plugin.json',import.meta.url),'utf8'));
 
 export function executable() {
   const bin = process.env.CODEX_APP_RUNTIME_CLI_PATH;
@@ -22,7 +25,10 @@ export async function withServer(fn) {
   }
   child.on('error', fail);
   child.stdin.on('error', fail);
-  child.on('close', code => fail(new Error('App Server exited: ' + code)));
+  const closed = new Promise(resolve=>child.once('close',code=>{
+    fail(new Error('App Server exited: ' + code));
+    resolve();
+  }));
   const lines = createInterface({input:child.stdout});
   lines.on('line', line => {
     let msg;
@@ -50,12 +56,14 @@ export async function withServer(fn) {
     });
   }
   try {
-    await call('initialize',{clientInfo:{name:'bzs_headline',title:'Headline',version:'1.0.0'}});
+    await call('initialize',{clientInfo:{name:'bzs_headline',title:'Headline',version}});
     send({method:'initialized'});
     return await fn(call);
   } finally {
     child.stdin.end();
     lines.close();
+    child.stdout.destroy();
     if (child.exitCode === null) child.kill();
+    await closed;
   }
 }

@@ -27,22 +27,54 @@ export function save(path, value) {
   writeFileSync(tmp,JSON.stringify(value,null,2)+'\n',{mode:0o600,flag:'wx'});
   renameSync(tmp,path);
 }
-export function config() {
-  const settings = {enabled:true,...load(configFile,{})};
-  if (typeof settings.enabled !== 'boolean' ||
-      (settings.model !== undefined && !/^[a-zA-Z0-9][\w./:-]*$/.test(settings.model)) ||
-      (settings.effort !== undefined && !['minimal','low','medium','high','xhigh'].includes(settings.effort))) {
-    throw new Error('Headline 配置无效');
+const efforts = ['minimal','low','medium','high','xhigh','max','ultra','persistent'];
+function checkModel(entry,required) {
+  if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
+      ((required || entry.model !== undefined) &&
+       (typeof entry.model !== 'string' || !/^[a-zA-Z0-9][\w./:-]*$/.test(entry.model))) ||
+      (entry.effort !== undefined && !efforts.includes(entry.effort)) ||
+      (entry.timeoutMs !== undefined && (!Number.isSafeInteger(entry.timeoutMs) || entry.timeoutMs < 1 || entry.timeoutMs > 210000))) {
+    throw new Error('Headline 模型、思考档位或超时无效');
   }
-  return settings;
 }
-export async function exclusive(lock, task) {
+
+export function validateConfig(settings) {
+  if (typeof settings.enabled !== 'boolean') throw new Error('enabled 必须为布尔值');
+  if (settings.models === undefined) {
+    if (settings.strategy !== undefined) throw new Error('strategy 需要 models');
+    checkModel(settings,false);
+    return settings;
+  }
+  if (settings.model !== undefined || settings.effort !== undefined || settings.timeoutMs !== undefined) {
+    throw new Error('models 与顶层 model、effort、timeoutMs 不能混用');
+  }
+  if (!Array.isArray(settings.models) || !settings.models.length) throw new Error('models 不能为空');
+  const ids = new Set();
+  for (const entry of settings.models) {
+    checkModel(entry,true);
+    if (Object.keys(entry).some(k=>!['model','effort','timeoutMs'].includes(k))) throw new Error('未知模型配置字段');
+    if (ids.has(entry.model)) throw new Error('models 中存在重复模型');
+    ids.add(entry.model);
+  }
+  const {strategy='fallback',failureThreshold=2,cooldownMs=60000} = settings;
+  if (!['fallback','round-robin','random'].includes(strategy)) throw new Error('无效的模型调度策略');
+  if (!Number.isSafeInteger(failureThreshold) || failureThreshold<1 ||
+      !Number.isSafeInteger(cooldownMs) || cooldownMs<0 || cooldownMs>86400000) {
+    throw new Error('失败次数或冷却时间无效');
+  }
+  return {...settings,strategy,failureThreshold,cooldownMs};
+}
+
+export function config() {
+  return validateConfig({enabled:true,...load(configFile,{})});
+}
+export async function exclusive(lock, task, retries=450) {
   mkdirSync(directory,{recursive:true,mode:0o700});
   for (let i=0;;i++) {
     try { writeFileSync(lock,String(process.pid),{flag:'wx'}); break; }
     catch (e) {
       if (e.code !== 'EEXIST') throw e;
-      if (i >= 450) throw new Error('Headline busy: '+lock);
+      if (i >= retries) throw new Error('Headline busy: '+lock);
       await wait(250);
     }
   }

@@ -1,0 +1,17 @@
+{
+  "strategy": "fallback",
+  "failureThreshold": 2,
+  "cooldownMs": 60000,
+  "models": [
+    {
+      "model": "gpt-6-luna",
+      "effort": "low",
+      "timeoutMs": 15000
+    },
+    {
+      "model": "gpt-6.2-sol",
+      "effort": "low",
+      "timeoutMs": 30000
+    }
+  ]
+}

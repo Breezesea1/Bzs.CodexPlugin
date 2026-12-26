@@ -5,6 +5,7 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {runNaming} from './naming.mjs';
 import {withServer} from './rpc.mjs';
 import {generate} from './model.mjs';
+import {schedule,lastRunFile} from './routing.mjs';
 import {directory,load,save,config,files,exclusive} from './state.mjs';
 
 export function matchesTranscript(threadPath, hookPath) {
@@ -30,7 +31,22 @@ export function project(turn) {
 export async function processThread(event,apply=false,model=generate) {
   const threadId = event.session_id;
   const paths = files(threadId);
+  const deadline = Date.now()+210000;
+  const attempts = [];
   return exclusive(paths.lock,async () => {
+    try {
+      const result = await run();
+      if (apply) save(paths.status,{at:new Date(),status:result.status,attempts});
+      return {...result,attempts};
+    } catch (error) {
+      if (apply) save(paths.status,{at:new Date(),status:'error',code:error.reasonCode || error.code || 'worker_failed',attempts});
+      throw error;
+    } finally {
+      if (apply && attempts.length) save(lastRunFile,{at:new Date(),attempts});
+    }
+  });
+
+  async function run() {
     const settings = config();
     if (!settings.enabled) return {status:'disabled'};
     if (load(paths.policy,null)?.locked) return {status:'locked'};
@@ -77,7 +93,7 @@ export async function processThread(event,apply=false,model=generate) {
       if (!initial.turns.some(turn => turn.user.trim())) return {status:'empty'};
       const backend = {
         read:opts => opts ? read(opts) : initial,
-        generate:context => model(context,settings,directory),
+        generate:(context,selected) => model(context,selected,directory),
         saveState:value => save(paths.state,value),
         async rename(name,expectedTitle) {
           const thread = await metadata();
@@ -88,6 +104,13 @@ export async function processThread(event,apply=false,model=generate) {
         },
       };
       const result = await runNaming({backend,state,apply,eventUserId:event.turn_id,
+        schedule:attempt=>schedule(settings,attempt,{apply,attempts,deadline,
+          beforeAttempt() {
+            if (load(paths.policy,null)?.locked || JSON.stringify(config()) !== JSON.stringify(settings)) {
+              throw Object.assign(new Error('模型配置或锁定策略已变化'),{reasonCode:'settings_changed'});
+            }
+          },
+        }),
         renameOptions:{requireFormat:true,maxTurns:6,projectHint:initial.project}});
       if (apply && ['renamed','kept','unchanged'].includes(result.status) && load(paths.policy,null)?.locked === false) {
         // End explicit takeover. Later manual changes must be protected again.
@@ -95,5 +118,5 @@ export async function processThread(event,apply=false,model=generate) {
       }
       return result;
     });
-  });
+  }
 }

@@ -4,7 +4,7 @@
 
 | 插件 | 安装名 | 功能 |
 | --- | --- | --- |
-| [Headline](plugins/bzs-codex-session-title/README.md) | `bzs-codex-session-title` | 每轮结束后自动生成「emoji 对象｜目标」标题，支持暂停、预览、锁定 |
+| [Headline](plugins/bzs-codex-session-title/README.md) | `bzs-codex-session-title` | 每轮结束后自动生成「emoji 对象｜目标」标题，支持多模型故障转移、轮询、随机选择、暂停、预览和锁定 |
 | [TokenPulse](plugins/bzs-token-speed/README.md) | `bzs-token-speed` | 会话用量、缓存命中、请求吞吐、整轮首 token 延迟、三个 MCP 工具与本地动态图表 |
 
 ## 在 Windows 上安装

@@ -1,15 +1,15 @@
 {
   "name": "bzs-codex-session-title",
-  "version": "1.0.0",
-  "description": "每轮结束后总结对话并更新 Codex 标题，支持锁定与预览。",
+  "version": "1.1.0",
+  "description": "每轮结束后自动更新标题，支持多模型故障转移、轮询、随机选择、锁定与预览。",
   "author": {
     "name": "Bzs"
   },
   "skills": "./skills/",
   "interface": {
     "displayName": "Headline",
-    "shortDescription": "每轮结束后总结对话并更新 Codex 标题，支持锁定与预览。",
-    "longDescription": "每轮结束后总结对话并更新 Codex 标题，支持锁定与预览。",
+    "shortDescription": "每轮结束后自动更新标题，支持多模型故障转移、轮询、随机选择、锁定与预览。",
+    "longDescription": "每轮结束后自动更新标题，支持多模型故障转移、轮询、随机选择、锁定与预览。",
     "developerName": "Bzs",
     "category": "Developer Tools"
   }

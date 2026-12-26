@@ -9,13 +9,7 @@ async function handle(event) {
     return;
   }
   if (event.hook_event_name !== 'Stop' || !event.transcript_path || !event.turn_id) return;
-  try {
-    const result = await processThread(event,true);
-    save(paths.status,{at:new Date(),status:result.status});
-  } catch (error) {
-    save(paths.status,{at:new Date(),status:'error',code:error.reasonCode || error.code || 'worker_failed'});
-    throw error;
-  }
+  await processThread(event,true);
 }
 try {
   let input = '';
