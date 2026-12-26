@@ -1,10 +1,19 @@
 import {createHash} from 'node:crypto';
-import {basename,resolve,toNamespacedPath} from 'node:path';
+import {realpathSync} from 'node:fs';
+import {basename} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {runNaming} from './naming.mjs';
 import {withServer} from './rpc.mjs';
 import {generate} from './model.mjs';
 import {directory,load,save,config,files,exclusive} from './state.mjs';
+
+export function matchesTranscript(threadPath, hookPath) {
+  if (!threadPath) return false;
+  // On Windows Codex expands 8.3 aliases, while the hook can still receive a short path.
+  const actual = realpathSync.native(threadPath);
+  if (/[\\/]archived_sessions[\\/]/.test(actual)) return false;
+  return !hookPath || actual === realpathSync.native(hookPath);
+}
 
 export function project(turn) {
   const user = [], assistant = [];
@@ -30,8 +39,7 @@ export async function processThread(event,apply=false,model=generate) {
       const metadata = async () => {
         const {thread} = await rpc('thread/read',{threadId});
         if (thread.id !== threadId || thread.ephemeral || thread.parentThreadId ||
-            !thread.path || /[\\/]archived_sessions[\\/]/.test(thread.path) ||
-            (event.transcript_path && toNamespacedPath(resolve(thread.path)) !== toNamespacedPath(resolve(event.transcript_path)))) {
+            !matchesTranscript(thread.path,event.transcript_path)) {
           throw new Error('无法确认活动会话归属');
         }
         return thread;
