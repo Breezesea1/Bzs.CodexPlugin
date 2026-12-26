@@ -9,6 +9,8 @@ import {fixture,id,turn} from './fixture.mjs';
 
 const {home,file}=fixture();
 process.env.CODEX_HOME=home;
+// The synthetic hook must never contact the caller's live desktop.
+delete process.env.CODEX_APP_TOOLS_PIPE_PATH;
 const root=process.argv[2] ? resolve(process.argv[2]) : resolve(import.meta.dirname,'..');
 const {withServer,executable}=await import('../plugins/bzs-codex-session-title/rpc.mjs');
 const opts={windowsHide:true,cwd:home,encoding:'utf8',timeout:30000};
@@ -83,7 +85,8 @@ try {
     else assert.match(err,/Headline/);
   }
   const name=()=>withServer(async rpc=>(await rpc('thread/read',{threadId:id})).thread.name);
-  const status=()=>JSON.parse(readFileSync(join(home,'bzs','headline',id+'.status.json'))).status;
+  const lastRun=()=>JSON.parse(readFileSync(join(home,'bzs','headline',id+'.status.json')));
+  const status=()=>lastRun().status;
   const cli=(...args)=>JSON.parse(execFileSync(process.execPath,[join(headline,'cli.mjs'),...args],opts));
   assert.equal(cli('status',id).enabled,false);
   await hook('SessionStart',{source:'startup'});
@@ -95,6 +98,7 @@ try {
   await hook('SessionStart',{source:'startup'});
   await hook('Stop');
   assert.equal(status(),'renamed');
+  assert.equal(lastRun().renameVia,'app-server');
   assert.equal(await name(),'🧩 邮箱注册｜修复验证');
   await hook('Stop');
   assert.equal(status(),'unchanged');

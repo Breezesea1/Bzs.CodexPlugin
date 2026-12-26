@@ -13,16 +13,16 @@
 
 ### 从 GitHub 安装 Headline
 
-已安装 Git 的新用户可在 PowerShell 中执行以下两条命令，固定到 v1.2.0。第二条命令只安装 Headline。
+已安装 Git 的新用户可在 PowerShell 中执行以下两条命令，固定到 v1.3.0。第二条命令只安装 Headline。
 
 ```powershell
-codex plugin marketplace add Breezesea1/Bzs.CodexPlugin --ref v1.2.0
+codex plugin marketplace add Breezesea1/Bzs.CodexPlugin --ref v1.3.0
 codex plugin add bzs-codex-session-title@bzs-codex
 ```
 
 ### 从 ZIP 或本地仓库安装
 
-也可以从 [GitHub Releases](https://github.com/Breezesea1/Bzs.CodexPlugin/releases) 下载 `Bzs.CodexPlugin-v1.2.0.zip`，完整解压到准备长期保留的目录。在包含 `.agents` 和 `plugins` 的根目录打开 PowerShell。已用上面的方法添加市场时，跳过此步骤。
+也可以从 [GitHub Releases](https://github.com/Breezesea1/Bzs.CodexPlugin/releases) 下载 `Bzs.CodexPlugin-v1.3.0.zip`，完整解压到准备长期保留的目录。在包含 `.agents` 和 `plugins` 的根目录打开 PowerShell。已用上面的方法添加市场时，跳过此步骤。
 
 ```powershell
 codex plugin marketplace add (Get-Location).Path

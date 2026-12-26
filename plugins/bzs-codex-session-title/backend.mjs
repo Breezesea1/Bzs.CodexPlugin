@@ -4,6 +4,7 @@ import {basename} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {runNaming} from './naming.mjs';
 import {withServer} from './rpc.mjs';
+import {renameOnDesktop} from './desktop.mjs';
 import {generate} from './model.mjs';
 import {schedule,lastRunFile} from './routing.mjs';
 import {directory,load,save,config,files,exclusive} from './state.mjs';
@@ -33,13 +34,14 @@ export async function processThread(event,apply=false,model=generate) {
   const paths = files(threadId);
   const deadline = Date.now()+210000;
   const attempts = [];
+  let renameVia;
   return exclusive(paths.lock,async () => {
     try {
       const result = await run();
-      if (apply) save(paths.status,{at:new Date(),status:result.status,attempts});
-      return {...result,attempts};
+      if (apply) save(paths.status,{at:new Date(),status:result.status,attempts,renameVia});
+      return {...result,attempts,renameVia};
     } catch (error) {
-      if (apply) save(paths.status,{at:new Date(),status:'error',code:error.reasonCode || error.code || 'worker_failed',attempts});
+      if (apply) save(paths.status,{at:new Date(),status:'error',code:error.reasonCode || error.code || 'worker_failed',attempts,renameVia});
       throw error;
     } finally {
       if (apply && attempts.length) save(lastRunFile,{at:new Date(),attempts});
@@ -96,10 +98,19 @@ export async function processThread(event,apply=false,model=generate) {
         generate:(context,selected) => model(context,selected,directory),
         saveState:value => save(paths.state,value),
         async rename(name,expectedTitle) {
-          const thread = await metadata();
-          if ((thread.name ?? '') !== expectedTitle || load(paths.policy,null)?.locked || !config().enabled) {
-            throw new Error('改名前标题或策略已变化');
+          async function check() {
+            const latest = await read();
+            if (latest.title !== expectedTitle || latest.fingerprint !== initial.fingerprint ||
+                latest.running || latest.deleted || latest.titlePolicy?.locked || !config().enabled) {
+              throw new Error('改名前会话或策略已变化');
+            }
           }
+          if (await renameOnDesktop(event,name,expectedTitle,check)) {
+            renameVia = 'desktop';
+            return;
+          }
+          await check();
+          renameVia = 'app-server';
           await rpc('thread/name/set',{threadId,name});
         },
       };
