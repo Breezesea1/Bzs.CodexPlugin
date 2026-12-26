@@ -4,22 +4,38 @@
 
 | 插件 | 安装名 | 功能 |
 | --- | --- | --- |
-| [Headline](plugins/bzs-codex-session-title/README.md) | `bzs-codex-session-title` | 每轮结束后自动生成「emoji 对象｜目标」标题，支持多模型故障转移、轮询、随机选择、暂停、预览和锁定 |
+| [Headline](plugins/bzs-codex-session-title/README.md) | `bzs-codex-session-title` | 每轮结束后自动生成「emoji 对象｜目标」标题，支持原生插件设置、多模型调度、暂停、预览和锁定 |
 | [TokenPulse](plugins/bzs-token-speed/README.md) | `bzs-token-speed` | 会话用量、缓存命中、请求吞吐、整轮首 token 延迟、三个 MCP 工具与本地动态图表 |
 
 ## 在 Windows 上安装
 
 使用 Node.js 22.14+ 和支持插件市场、Hooks 与 App Server 的 Codex。确保命令行能找到 `node` 和 `codex.exe`。桌面端提供 `CODEX_APP_RUNTIME_CLI_PATH` 时，Headline 优先用该可执行文件。开发验证环境为 Windows、Node.js 25.1.0、Codex Desktop CLI 0.180.0-alpha.5.1。
 
-在仓库根目录打开 PowerShell，按需安装其中一个或两个插件。
+### 从 GitHub 安装 Headline
+
+已安装 Git 的新用户可在 PowerShell 中执行以下两条命令，固定到 v1.2.0。第二条命令只安装 Headline。
+
+```powershell
+codex plugin marketplace add Breezesea1/Bzs.CodexPlugin --ref v1.2.0
+codex plugin add bzs-codex-session-title@bzs-codex
+```
+
+### 从 ZIP 或本地仓库安装
+
+也可以从 [GitHub Releases](https://github.com/Breezesea1/Bzs.CodexPlugin/releases) 下载 `Bzs.CodexPlugin-v1.2.0.zip`，完整解压到准备长期保留的目录。在包含 `.agents` 和 `plugins` 的根目录打开 PowerShell。已用上面的方法添加市场时，跳过此步骤。
 
 ```powershell
 codex plugin marketplace add (Get-Location).Path
 codex plugin add bzs-codex-session-title@bzs-codex
-codex plugin add bzs-token-speed@bzs-codex
 ```
 
-重新打开 Codex，在 Hooks 设置或 CLI 的 `/hooks` 中审核并信任需要的脚本。只安装插件不会自动信任 Hook。Headline 使用 SessionStart 和异步 Stop。TokenPulse 的 PreModelRequest、PostModelRequest 用于请求计时，只查历史用量时可以不启用。请用新会话验收，旧会话的已有名称默认受保护。
+若还需要 TokenPulse，可单独执行 `codex plugin add bzs-token-speed@bzs-codex`。
+
+### 启用并验证
+
+重新打开 Codex，进入已安装的 Headline 详情页，在「设置」里选择允许接收会话摘要的模型。未选择时会继承本机 Codex 默认模型。没有原生设置入口时可使用 [Headline 命令行](plugins/bzs-codex-session-title/README.md#命令行)。
+
+在 Hooks 设置或 CLI 的 `/hooks` 中审核并信任 Headline 的 `SessionStart` 和异步 `Stop`。安装插件不会自动信任 Hook。新建会话，发送一个具体任务，等回复结束后查看会话标题。旧会话的已有名称默认受保护。TokenPulse 的 PreModelRequest、PostModelRequest 用于请求计时，只查历史用量时可以不启用。
 
 启用 Headline 后会额外调用 Codex 配置的模型，可能产生费用。先查看 [Headline 的数据范围](plugins/bzs-codex-session-title/README.md)。TokenPulse 本地面板由用户按需启动，未修改 Codex 输入框。
 

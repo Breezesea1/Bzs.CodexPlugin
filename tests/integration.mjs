@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {spawn,execFileSync} from 'node:child_process';
 import {once} from 'node:events';
 import {createServer} from 'node:http';
-import {readFileSync,writeFileSync} from 'node:fs';
+import {existsSync,readFileSync,writeFileSync} from 'node:fs';
 import {rm} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
 import {fixture,id,turn} from './fixture.mjs';
@@ -38,6 +38,10 @@ const mock=createServer(async(req,res)=>{
 mock.listen(0,'127.0.0.1');
 await once(mock,'listening');
 let panel;
+async function settingsClient(rpc,server) {
+  const {thread}=await rpc('thread/start',{cwd:home,ephemeral:true,approvalPolicy:'never',sandbox:'read-only'});
+  return (tool,args={})=>rpc('mcpServer/tool/call',{threadId:thread.id,server,tool,arguments:args});
+}
 try {
   writeFileSync(join(home,'config.toml'),'model = "gpt-5.2"\nmodel_provider = "fixture"\n[model_providers.fixture]\nname = "local fixture"\nwire_api = "responses"\nbase_url = "http://127.0.0.1:'+mock.address().port+'/v1"\nrequest_max_retries = 0\nstream_max_retries = 0\n');
   assert.equal(codex('marketplace','add',root).marketplaceName,'bzs-codex');
@@ -48,8 +52,23 @@ try {
     assert.deepEqual(hooks.errors,[]);
     assert.deepEqual(hooks.hooks.filter(h=>h.pluginId?.endsWith('@bzs-codex')).map(h=>h.eventName).sort(),
       ['postModelRequest','preModelRequest','sessionStart','stop']);
-    const mcp=(await rpc('mcpServerStatus/list')).data.find(s=>s.name==='bzs-token-speed');
+    const {data}=await rpc('mcpServerStatus/list');
+    const mcp=data.find(s=>s.name==='bzs-token-speed');
     assert.deepEqual(Object.keys(mcp.tools).sort(),['token_speed','token_speed_board','token_speed_detail'],mcp.toolsError);
+    const native=data.find(s=>s.name==='bzs-headline-settings');
+    assert.equal(native.pluginId,'bzs-codex-session-title@bzs-codex');
+    assert.deepEqual(Object.keys(native.tools).sort(),['settings.read','settings.update'],native.toolsError);
+    const capability=(native.serverCapabilities.extensions ?? native.serverCapabilities.experimental)['openai/settings'];
+    assert.deepEqual(capability,{readTool:'settings.read',updateTool:'settings.update'});
+    const call=await settingsClient(rpc,native.name);
+    const first=await call(capability.readTool);
+    assert(!first.isError,JSON.stringify(first.content));
+    assert.equal(first.structuredContent.values.enabled,true);
+    const disable=await call(capability.updateTool,{set:{enabled:false}});
+    assert.equal(disable.structuredContent.values.enabled,false);
+    const bad=await call(capability.updateTool,{set:{enabled:true,timeoutMs1:0}});
+    assert.equal(bad.isError,true);
+    assert.equal((await call(capability.readTool)).structuredContent.values.enabled,false);
   });
   console.log('OK marketplace, installed hooks and MCP tools');
   async function hook(kind,extra,expectedExit=0) {
@@ -65,6 +84,14 @@ try {
   }
   const name=()=>withServer(async rpc=>(await rpc('thread/read',{threadId:id})).thread.name);
   const status=()=>JSON.parse(readFileSync(join(home,'bzs','headline',id+'.status.json'))).status;
+  const cli=(...args)=>JSON.parse(execFileSync(process.execPath,[join(headline,'cli.mjs'),...args],opts));
+  assert.equal(cli('status',id).enabled,false);
+  await hook('SessionStart',{source:'startup'});
+  await hook('Stop');
+  assert(!existsSync(join(home,'bzs','headline',id+'.status.json')));
+  assert(!existsSync(join(home,'bzs','headline',id+'.json')));
+  assert.equal(calls,0);
+  assert.equal(cli('enable').enabled,true);
   await hook('SessionStart',{source:'startup'});
   await hook('Stop');
   assert.equal(status(),'renamed');
@@ -77,7 +104,6 @@ try {
   assert.equal(await name(),'手动命名');
   assert.equal(calls,1);
   console.log('OK synthetic Stop input, real CLI with mock model, persisted name, dedup and manual lock');
-  const cli=(...args)=>JSON.parse(execFileSync(process.execPath,[join(headline,'cli.mjs'),...args],opts));
   const plan=join(home,'plan.json');
   const configure=(...models)=>{
     writeFileSync(plan,JSON.stringify({models}));
@@ -86,6 +112,19 @@ try {
   };
   configure({model:'test-invalid',effort:'low'},{model:'test-stalled',timeoutMs:4000},
     {model:'test-backup',effort:'high',timeoutMs:15000});
+  await withServer(async rpc=>{
+    const call=await settingsClient(rpc,'bzs-headline-settings');
+    const form=(await call('settings.read')).structuredContent;
+    assert.equal(form.values.model3,'test-backup');
+    assert(form.schema.properties.model1.enum.includes('test-backup'));
+    const swap=async model1=>(await call('settings.update',{set:{model1}})).structuredContent.values;
+    const first=await swap('test-backup');
+    assert.equal(first.effort1,'high');
+    assert.equal(first.timeoutMs1,15000);
+    assert.equal(cli('status',id).models[0].model,'test-backup');
+    assert.deepEqual(await swap('test-invalid'),form.values);
+  });
+  console.log('OK native settings, persisted pause, model order and CLI round trip');
   await hook('Stop');
   assert.equal(status(),'renamed');
   assert.deepEqual(requests.slice(1),['test-invalid','test-stalled','test-backup']);
@@ -110,5 +149,6 @@ try {
 } finally {
   if (panel && panel.exitCode === null) {panel.kill();await once(panel,'close');}
   await new Promise(resolve=>mock.close(resolve));
-  await rm(home,{recursive:true,force:true,maxRetries:6,retryDelay:250});
+  // Windows can keep the fixture directory busy for more than 6s after the CLI exits.
+  await rm(home,{recursive:true,force:true,maxRetries:12,retryDelay:250});
 }

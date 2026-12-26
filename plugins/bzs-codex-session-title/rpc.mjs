@@ -11,8 +11,8 @@ export function executable() {
 }
 
 // One private stdio connection. Never resume a real conversation to rename it.
-export async function withServer(fn) {
-  const child = spawn(executable(), ['app-server', '--listen', 'stdio://'], {
+export async function withServer(fn,{args=[],timeout=20000}={}) {
+  const child = spawn(executable(), ['app-server', '--listen', 'stdio://',...args], {
     windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
   });
   const pending = new Map();
@@ -47,7 +47,7 @@ export async function withServer(fn) {
       const timer = setTimeout(() => {
         pending.delete(id);
         reject(new Error(method+' timed out'));
-      }, 20000);
+      }, timeout);
       pending.set(id, {
         resolve: v => {clearTimeout(timer); resolve(v);},
         reject: e => {clearTimeout(timer); reject(e);},
@@ -66,4 +66,18 @@ export async function withServer(fn) {
     if (child.exitCode === null) child.kill();
     await closed;
   }
+}
+
+export function listModels() {
+  // Catalog lookups from the settings server must not start another copy of the plugin.
+  return withServer(async rpc=>{
+    const result = [];
+    let cursor;
+    do {
+      const page = await rpc('model/list',{cursor});
+      for (const m of page.data) result.push({model:m.model,efforts:m.supportedReasoningEfforts.map(s=>s.reasoningEffort)});
+      cursor = page.nextCursor;
+    } while (cursor);
+    return result;
+  },{args:['--disable','plugins','--disable','hooks','-c','mcp_servers={}'],timeout:6000});
 }

@@ -27,11 +27,13 @@ export function save(path, value) {
   writeFileSync(tmp,JSON.stringify(value,null,2)+'\n',{mode:0o600,flag:'wx'});
   renameSync(tmp,path);
 }
-const efforts = ['minimal','low','medium','high','xhigh','max','ultra','persistent'];
+export const efforts = ['minimal','low','medium','high','xhigh','max','ultra','persistent'];
+export const strategies = ['fallback','round-robin','random'];
+export const modelId = /^[a-zA-Z0-9][\w./:-]*$/;
 function checkModel(entry,required) {
   if (!entry || typeof entry !== 'object' || Array.isArray(entry) ||
       ((required || entry.model !== undefined) &&
-       (typeof entry.model !== 'string' || !/^[a-zA-Z0-9][\w./:-]*$/.test(entry.model))) ||
+       (typeof entry.model !== 'string' || !modelId.test(entry.model))) ||
       (entry.effort !== undefined && !efforts.includes(entry.effort)) ||
       (entry.timeoutMs !== undefined && (!Number.isSafeInteger(entry.timeoutMs) || entry.timeoutMs < 1 || entry.timeoutMs > 210000))) {
     throw new Error('Headline 模型、思考档位或超时无效');
@@ -57,7 +59,7 @@ export function validateConfig(settings) {
     ids.add(entry.model);
   }
   const {strategy='fallback',failureThreshold=2,cooldownMs=60000} = settings;
-  if (!['fallback','round-robin','random'].includes(strategy)) throw new Error('无效的模型调度策略');
+  if (!strategies.includes(strategy)) throw new Error('无效的模型调度策略');
   if (!Number.isSafeInteger(failureThreshold) || failureThreshold<1 ||
       !Number.isSafeInteger(cooldownMs) || cooldownMs<0 || cooldownMs>86400000) {
     throw new Error('失败次数或冷却时间无效');
@@ -66,7 +68,18 @@ export function validateConfig(settings) {
 }
 
 export function config() {
-  return validateConfig({enabled:true,...load(configFile,{})});
+  const current=load(configFile,{});
+  if (current.enabled===undefined) current.enabled=true;
+  return validateConfig(current);
+}
+// Serialize the CLI and the native settings editor, including their read/modify step.
+export function updateConfig(change) {
+  return exclusive(configFile+'.lock',()=>{
+    const current = config();
+    const next = validateConfig(change(current));
+    if (JSON.stringify(next) !== JSON.stringify(current)) save(configFile,next);
+    return next;
+  },12);
 }
 export async function exclusive(lock, task, retries=450) {
   mkdirSync(directory,{recursive:true,mode:0o700});
@@ -74,7 +87,7 @@ export async function exclusive(lock, task, retries=450) {
     try { writeFileSync(lock,String(process.pid),{flag:'wx'}); break; }
     catch (e) {
       if (e.code !== 'EEXIST') throw e;
-      if (i >= retries) throw new Error('Headline busy: '+lock);
+      if (i >= retries) throw Object.assign(new Error('Headline busy: '+lock),{code:'EBUSY'});
       await wait(250);
     }
   }

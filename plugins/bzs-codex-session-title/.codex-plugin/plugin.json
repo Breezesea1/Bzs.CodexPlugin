@@ -1,15 +1,16 @@
 {
   "name": "bzs-codex-session-title",
-  "version": "1.1.0",
-  "description": "每轮结束后自动更新标题，支持多模型故障转移、轮询、随机选择、锁定与预览。",
+  "version": "1.2.0",
+  "description": "每轮结束后自动更新标题，可在插件设置中选择命名模型、调度策略和超时。",
   "author": {
     "name": "Bzs"
   },
   "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
   "interface": {
     "displayName": "Headline",
-    "shortDescription": "每轮结束后自动更新标题，支持多模型故障转移、轮询、随机选择、锁定与预览。",
-    "longDescription": "每轮结束后自动更新标题，支持多模型故障转移、轮询、随机选择、锁定与预览。",
+    "shortDescription": "自动更新会话标题，支持原生设置和多模型调度。",
+    "longDescription": "每轮结束后自动更新标题，支持锁定与预览。在插件设置中选择模型、思考档位、超时和故障转移策略。",
     "developerName": "Bzs",
     "category": "Developer Tools"
   }
