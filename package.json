@@ -1,0 +1,13 @@
+{
+  "name": "bzs-codex-plugins",
+  "version": "1.0.0",
+  "private": true,
+  "engines": {
+    "node": ">=22.14.0"
+  },
+  "scripts": {
+    "package": "node scripts/package.mjs",
+    "test": "node --test tests/*.test.mjs",
+    "test:integration": "node tests/integration.mjs"
+  }
+}

@@ -1,0 +1,32 @@
+{
+  "name": "bzs-codex",
+  "interface": {
+    "displayName": "Bzs Codex Plugins"
+  },
+  "plugins": [
+    {
+      "name": "bzs-codex-session-title",
+      "source": {
+        "source": "local",
+        "path": "./plugins/bzs-codex-session-title"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Productivity"
+    },
+    {
+      "name": "bzs-token-speed",
+      "source": {
+        "source": "local",
+        "path": "./plugins/bzs-token-speed"
+      },
+      "policy": {
+        "installation": "AVAILABLE",
+        "authentication": "ON_INSTALL"
+      },
+      "category": "Developer Tools"
+    }
+  ]
+}

@@ -1,0 +1,93 @@
+name: CI and release
+
+on:
+  pull_request:
+  push:
+    branches: ['**']
+    tags: ['v*.*.*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: Linux / Node 22.14
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '22.14.0'
+          package-manager-cache: false
+      - run: npm test
+
+  package:
+    name: Windows / Node 24 / Codex 0.177.4
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm test
+      - name: Build the marketplace and check the release tag
+        shell: pwsh
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            node scripts/package.mjs $env:GITHUB_REF_NAME
+          } else {
+            node scripts/package.mjs
+          }
+      - name: Install the pinned Codex CLI
+        shell: pwsh
+        run: |
+          $prefix = Join-Path $env:RUNNER_TEMP 'codex-cli'
+          npm install --prefix $prefix --ignore-scripts --no-audit --no-fund @openai/codex@0.177.4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $bins = @(Get-ChildItem -LiteralPath $prefix -Recurse -File -Filter codex.exe)
+          if ($bins.Count -ne 1) { throw 'Expected a single Codex binary' }
+          "CODEX_APP_RUNTIME_CLI_PATH=$($bins[0].FullName)" >> $env:GITHUB_ENV
+      - name: Install and exercise both plugins from the ZIP
+        shell: pwsh
+        run: |
+          & $env:CODEX_APP_RUNTIME_CLI_PATH --version
+          $market = Join-Path $env:RUNNER_TEMP 'marketplace'
+          Expand-Archive -Path dist/*.zip -DestinationPath $market
+          node tests/integration.mjs $market
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: bzs-codex-marketplace
+          path: |
+            dist/*.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    name: Publish GitHub Release
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [unit, package]
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: bzs-codex-marketplace
+      - name: Verify checksum and publish tested assets
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" ./*.zip SHA256SUMS \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
+            --title "Bzs Codex Plugins $GITHUB_REF_NAME"

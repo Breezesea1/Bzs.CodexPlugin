@@ -1,0 +1,17 @@
+{
+  "name": "bzs-token-speed",
+  "version": "1.0.0",
+  "description": "按会话统计 token 用量、请求吞吐与缓存命中，提供 MCP 查询和本地面板。",
+  "author": {
+    "name": "Bzs"
+  },
+  "skills": "./skills/",
+  "mcpServers": "./.mcp.json",
+  "interface": {
+    "displayName": "TokenPulse",
+    "shortDescription": "按会话统计 token 用量、请求吞吐与缓存命中，提供 MCP 查询和本地面板。",
+    "longDescription": "按会话统计 token 用量、请求吞吐与缓存命中，提供 MCP 查询和本地面板。",
+    "developerName": "Bzs",
+    "category": "Developer Tools"
+  }
+}

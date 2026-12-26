@@ -1,0 +1,15 @@
+{
+  "mcpServers": {
+    "bzs-token-speed": {
+      "command": "node",
+      "cwd": "./",
+      "args": [
+        "./mcp.mjs"
+      ],
+      "env_vars": [
+        "CODEX_HOME",
+        "CODEX_THREAD_ID"
+      ]
+    }
+  }
+}

@@ -1,0 +1,91 @@
+import {createHash} from 'node:crypto';
+import {basename,resolve,toNamespacedPath} from 'node:path';
+import {setTimeout as wait} from 'node:timers/promises';
+import {runNaming} from './naming.mjs';
+import {withServer} from './rpc.mjs';
+import {generate} from './model.mjs';
+import {directory,load,save,config,files,exclusive} from './state.mjs';
+
+export function project(turn) {
+  const user = [], assistant = [];
+  for (const item of turn.items) {
+    if (item.type === 'userMessage') {
+      for (const part of item.content) if (part.type === 'text') user.push(part.text);
+    } else if (item.type === 'agentMessage' && (!item.phase || item.phase === 'final_answer')) {
+      assistant.push(item.text);
+    }
+  }
+  return {id:turn.id,user:user.join('\n'),assistant};
+}
+
+export async function processThread(event,apply=false,model=generate) {
+  const threadId = event.session_id;
+  const paths = files(threadId);
+  return exclusive(paths.lock,async () => {
+    const settings = config();
+    if (!settings.enabled) return {status:'disabled'};
+    if (load(paths.policy,null)?.locked) return {status:'locked'};
+    const state = load(paths.state,{});
+    return withServer(async rpc => {
+      const metadata = async () => {
+        const {thread} = await rpc('thread/read',{threadId});
+        if (thread.id !== threadId || thread.ephemeral || thread.parentThreadId ||
+            !thread.path || /[\\/]archived_sessions[\\/]/.test(thread.path) ||
+            (event.transcript_path && toNamespacedPath(resolve(thread.path)) !== toNamespacedPath(resolve(event.transcript_path)))) {
+          throw new Error('无法确认活动会话归属');
+        }
+        return thread;
+      };
+      const list = (limit,sortDirection) => rpc('thread/turns/list',{threadId,limit,sortDirection,itemsView:'full'});
+      async function read({titleOnly=false}={}) {
+        const thread = await metadata();
+        const title = thread.name ?? '';
+        if (titleOnly) return {title};
+        const page = await list(6,'desc');
+        const last = page.data[0];
+        const turns = page.data.map(project).reverse();
+        if (page.nextCursor) {
+          const first = (await list(1,'asc')).data[0];
+          if (first) turns.unshift(project(first));
+        }
+        const policy = load(paths.policy,null);
+        const fingerprint = createHash('sha256').update(JSON.stringify(turns)).digest('hex');
+        // Only threads seen at startup are eligible for replacing an initial auto-title.
+        const fresh = state.startup && !page.nextCursor && turns.length === 1;
+        return {
+          title,turns,turnCount:turns.length,latestUserId:last?.id,fingerprint,
+          running:last?.status === 'inProgress' || thread.status?.type === 'active',
+          deleted:last && ['failed','interrupted'].includes(last.status),
+          manualOverride:!!title && !fresh && !state.lastFingerprint && state.pendingTitle !== title,
+          titlePolicy:typeof policy?.locked === 'boolean' ? policy : null,project:basename(thread.cwd),
+        };
+      }
+      // Stop can precede the final task_complete record on disk.
+      let initial = await read();
+      for (let i=0; event.turn_id && i<12 && (initial.running || initial.latestUserId !== event.turn_id); i++) {
+        await wait(300);
+        initial = await read();
+      }
+      if (!initial.turns.some(turn => turn.user.trim())) return {status:'empty'};
+      const backend = {
+        read:opts => opts ? read(opts) : initial,
+        generate:context => model(context,settings,directory),
+        saveState:value => save(paths.state,value),
+        async rename(name,expectedTitle) {
+          const thread = await metadata();
+          if ((thread.name ?? '') !== expectedTitle || load(paths.policy,null)?.locked || !config().enabled) {
+            throw new Error('改名前标题或策略已变化');
+          }
+          await rpc('thread/name/set',{threadId,name});
+        },
+      };
+      const result = await runNaming({backend,state,apply,eventUserId:event.turn_id,
+        renameOptions:{requireFormat:true,maxTurns:6,projectHint:initial.project}});
+      if (apply && ['renamed','kept','unchanged'].includes(result.status) && load(paths.policy,null)?.locked === false) {
+        // End explicit takeover. Later manual changes must be protected again.
+        save(paths.policy,{auto:true});
+      }
+      return result;
+    });
+  });
+}

@@ -1,0 +1,76 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>TokenPulse · Codex</title>
+<style>
+:root{color-scheme:light dark;--ink:#152d35;--paper:#fff;--line:#dce7e8;--bg:#f1f5f5;--accent:#00856e;--dim:#56717a}
+@media(prefers-color-scheme:dark){:root{--ink:#e5f2f4;--paper:#152125;--line:#2b4046;--bg:#0e1619;--accent:#52debd;--dim:#98afb5}}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:14px/1.6 system-ui,sans-serif;font-variant-numeric:tabular-nums}
+main{max-width:530px;background:var(--paper);margin:5vh auto;border:1px solid var(--line);border-radius:20px;padding:24px;box-shadow:0 18px 60px #143c4310}
+header,footer,.row{display:flex;align-items:center;justify-content:space-between;gap:8px}
+h1{font-size:18px;margin:0}button{background:none;color:inherit;border:0;cursor:pointer;font:inherit}
+#phase{color:var(--accent);font-size:13px}small,footer,#label,#point{color:var(--dim);font-size:12px}
+#rate{font-size:44px;font-weight:650;letter-spacing:-2px}section{margin:20px 0}#chart{height:86px;display:flex;align-items:stretch;gap:4px}
+#chart button{flex:1;max-width:28px;display:flex;align-items:end;padding:0}#chart i{width:100%;border-radius:4px;background:var(--accent);opacity:.5}
+#chart button:is(:hover,:focus,:last-child) i{opacity:1}#point{min-height:20px}#grid{display:grid;grid-template-columns:1fr 1fr;border-block:1px solid var(--line);padding:16px 0;gap:12px}
+b{display:block;font-size:18px}progress{width:100%;height:8px;accent-color:var(--accent)}footer{flex-wrap:wrap}
+@media(max-width:540px){main{margin:0;border:none;border-radius:0;padding:15px}}
+</style>
+<main>
+<header><h1>TokenPulse</h1><span id="phase">连接中</span><button id="toggle">暂停</button></header>
+<section><div id="label">端到端吞吐</div><span id="rate">—</span> tok/s
+<div id="chart" aria-label="最近 24 个样本"></div><div id="point"></div></section>
+<div id="grid"></div>
+<section><div class="row"><span>缓存命中</span><strong id="hit">—</strong></div><progress max="1" value="0"></progress></section>
+<footer><span id="thread"></span><span id="count"></span></footer>
+</main>
+<script>
+const el=id=>document.getElementById(id)
+let paused=false, busy=false, timer, previous=''
+const fmt=n=>n==null?'—':n.toLocaleString('zh-CN',{maximumFractionDigits:1})
+function show(s){
+  const latest=s.speed.latest, timed=!!latest
+  el('phase').textContent=({idle:'空闲',turn:'轮次进行中',request:'模型请求中'})[s.live.phase]+(s.live.elapsedMs?' · '+Math.floor(s.live.elapsedMs/1000)+'s':'')
+  el('label').textContent=timed?'最近请求 · 含首字等待':'上个完整轮次 · 含工具等待'
+  el('rate').textContent=fmt((latest??s.latestTurn)?.tokPerSec)
+  el('thread').textContent='Codex / '+s.session.id.slice(-12)
+  el('count').textContent=s.requestCount+' 条用量 · '+s.timedRequests+' 条请求计时'
+  el('hit').textContent=s.cacheHitRatio==null?'—':fmt(s.cacheHitRatio*100)+'%'
+  document.querySelector('progress').value=s.cacheHitRatio??0
+  const samples=(timed?s.speed.samples:s.turns).slice(-24)
+  const key=JSON.stringify(samples)
+  if(previous!==key){
+    previous=key
+    const peak=Math.max(...samples.map(x=>x.tokPerSec),1)
+    el('point').textContent=samples.length?'悬停或用方向键查看样本':'等待首个完整样本'
+    el('chart').replaceChildren(...samples.map(x=>{
+      const b=document.createElement('button'), bar=document.createElement('i')
+      bar.style.height=Math.max(3,x.tokPerSec/peak*100)+'%'
+      b.title=new Date(x.ts??x.completedAt).toLocaleTimeString()+' · '+fmt(x.tokPerSec)+' tok/s · '+fmt(x.outputTokens)+' tokens · '+fmt(x.durationMs/1000)+'s'
+      b.onfocus=b.onmouseenter=()=>el('point').textContent=b.title
+      b.onkeydown=e=>{if(e.key==='ArrowLeft')b.previousElementSibling?.focus();if(e.key==='ArrowRight')b.nextElementSibling?.focus()}
+      b.append(bar);return b
+    }))
+  }
+  el('grid').replaceChildren(...[
+    ['近 10 分钟请求均速',s.speed.recent10m,' tok/s'],['上轮首 token',s.latestTurn?.ttftMs,' ms'],
+    ['输入',s.totals.inputTokens],['输出',s.totals.outputTokens],['推理',s.totals.reasoningTokens],['缓存读取',s.totals.cacheReadTokens]
+  ].map(([name,value,unit])=>{
+    const cell=document.createElement('div'), label=document.createElement('small'), n=document.createElement('b')
+    label.textContent=name;n.textContent=fmt(value)+(value==null?'':unit??'');cell.append(label,n);return cell
+  }))
+}
+async function poll(){
+  clearTimeout(timer)
+  if(paused||document.hidden||busy)return
+  busy=true
+  try{const r=await fetch('data');if(!r.ok)throw Error();show(await r.json())}
+  catch{el('phase').textContent='读取失败，将重试'}
+  finally{busy=false;timer=setTimeout(poll,1500)}
+}
+el('toggle').onclick=()=>{paused=!paused;el('toggle').textContent=paused?'继续':'暂停';poll()}
+document.addEventListener('visibilitychange',poll)
+poll()
+</script>
+</html>

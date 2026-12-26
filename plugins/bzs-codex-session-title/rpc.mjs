@@ -1,0 +1,61 @@
+import {spawn} from 'node:child_process';
+import {createInterface} from 'node:readline';
+import {isAbsolute} from 'node:path';
+
+export function executable() {
+  const bin = process.env.CODEX_APP_RUNTIME_CLI_PATH;
+  return bin && isAbsolute(bin) ? bin : process.platform === 'win32' ? 'codex.exe' : 'codex';
+}
+
+// One private stdio connection. Never resume a real conversation to rename it.
+export async function withServer(fn) {
+  const child = spawn(executable(), ['app-server', '--listen', 'stdio://'], {
+    windowsHide: true, stdio: ['pipe', 'pipe', 'ignore'],
+  });
+  const pending = new Map();
+  let sequence = 0;
+  let failure;
+  function fail(error) {
+    failure = error;
+    for (const {reject} of pending.values()) reject(error);
+    pending.clear();
+  }
+  child.on('error', fail);
+  child.stdin.on('error', fail);
+  child.on('close', code => fail(new Error('App Server exited: ' + code)));
+  const lines = createInterface({input:child.stdout});
+  lines.on('line', line => {
+    let msg;
+    try { msg = JSON.parse(line); } catch { return; }
+    if (msg.method || !pending.has(msg.id)) return;
+    const {resolve,reject} = pending.get(msg.id);
+    pending.delete(msg.id);
+    if (msg.error) reject(new Error(msg.error.message));
+    else resolve(msg.result);
+  });
+  const send = msg => child.stdin.write(JSON.stringify(msg)+'\n');
+  function call(method,params={}) {
+    if (failure) return Promise.reject(failure);
+    return new Promise((resolve,reject) => {
+      const id = ++sequence;
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(method+' timed out'));
+      }, 20000);
+      pending.set(id, {
+        resolve: v => {clearTimeout(timer); resolve(v);},
+        reject: e => {clearTimeout(timer); reject(e);},
+      });
+      send({method,id,params});
+    });
+  }
+  try {
+    await call('initialize',{clientInfo:{name:'bzs_headline',title:'Headline',version:'1.0.0'}});
+    send({method:'initialized'});
+    return await fn(call);
+  } finally {
+    child.stdin.end();
+    lines.close();
+    if (child.exitCode === null) child.kill();
+  }
+}
