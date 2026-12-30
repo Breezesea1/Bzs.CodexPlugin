@@ -9,7 +9,7 @@ const home=mkdtempSync(join(tmpdir(),'headline-routes-'));
 process.env.CODEX_HOME=home;
 after(()=>rmSync(home,{recursive:true,force:true}));
 const {validateConfig,configFile}=await import('../plugins/bzs-codex-session-title/state.mjs');
-const {schedule,routingState}=await import('../plugins/bzs-codex-session-title/routing.mjs');
+const {schedule,routingState,namingBudgetMs}=await import('../plugins/bzs-codex-session-title/routing.mjs');
 const {runNaming}=await import('../plugins/bzs-codex-session-title/naming.mjs');
 const cliPath=join(import.meta.dirname,'../plugins/bzs-codex-session-title/cli.mjs');
 const cfg=(models,opts={})=>validateConfig({enabled:true,models:models.map(model=>({model})),...opts});
@@ -45,6 +45,22 @@ test('legacy single-model errors still surface without dispatching a backup',asy
     throw original;
   }),e=>e===original);
   assert.equal(count,1);
+});
+
+test('four 60s fallback attempts fit within the naming and Stop hook budgets',async()=>{
+  const hooks=JSON.parse(readFileSync(join(import.meta.dirname,'../plugins/bzs-codex-session-title/hooks/hooks.json'),'utf8'));
+  assert.equal(hooks.hooks.Stop[0].hooks[0].timeout*1000,namingBudgetMs+30000);
+  const models=['one','two','three','four'].map(model=>({model,timeoutMs:60000}));
+  let clock=1000;
+  const windows=[];
+  const result=await schedule(validateConfig({enabled:true,models}),async entry=>{
+    windows.push(entry.deadline-clock);
+    clock=entry.deadline;
+    if(entry.model!=='four') throw Object.assign(new Error('timeout'),{code:'ETIMEDOUT'});
+    return entry.model;
+  },{now:()=>clock,beforeAttempt:()=>{clock+=5000;}});
+  assert.equal(result,'four');
+  assert.deepEqual(windows,[60000,60000,60000,60000]);
 });
 
 test('fallback validates JSON and title before success, with a shared per-model deadline',async()=>{

@@ -1,13 +1,15 @@
 import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
 import {spawn,execFileSync} from 'node:child_process';
 import {once} from 'node:events';
 import {createServer} from 'node:http';
-import {existsSync,readFileSync,writeFileSync} from 'node:fs';
+import {appendFileSync,existsSync,readFileSync,writeFileSync} from 'node:fs';
 import {rm} from 'node:fs/promises';
 import {join,resolve} from 'node:path';
+import {pathToFileURL} from 'node:url';
 import {fixture,id,turn} from './fixture.mjs';
 
-const {home,file}=fixture();
+const {home,file,data:records,record}=fixture();
 process.env.CODEX_HOME=home;
 // The synthetic hook must never contact the caller's live desktop.
 delete process.env.CODEX_APP_TOOLS_PIPE_PATH;
@@ -142,6 +144,63 @@ try {
   assert.equal(await name(),'保留此名称');
   assert.equal(calls,5);
   console.log('OK installed CLI, invalid title, timed-out process, backup, all-failed original title');
+  cli('select','default');
+  const nextTurn=randomUUID();
+  const second=records.slice(1).map(record).join('').replaceAll(turn,nextTurn);
+  const {processThread}=await import(pathToFileURL(join(headline,'backend.mjs')));
+  for (const scenario of ['failed','interrupted','manual','restored','empty','overlap']) {
+    const threadId=randomUUID();
+    const transcript=file.replace(id,threadId);
+    const event={session_id:threadId,transcript_path:transcript};
+    const stateFile=join(home,'bzs','headline',threadId+'.json');
+    const first=records.map(record).join('').replaceAll(id,threadId);
+    writeFileSync(transcript,first);
+    const setName=name=>withServer(rpc=>rpc('thread/name/set',{threadId,name}));
+    await hook('SessionStart',{...event,source:'startup'});
+    if (scenario!=='empty') await setName('修复邮箱注册');
+    const decision={finishReason:'stop',text:JSON.stringify({action:'rename',title:'🧩 邮箱注册｜修复验证',reason:'用户目标'})};
+    if (scenario==='overlap') {
+      let latest;
+      const old=await processThread({...event,turn_id:turn},true,async()=>{
+        appendFileSync(transcript,second);
+        latest=processThread({...event,turn_id:nextTurn},true,async()=>decision);
+        return decision;
+      });
+      assert.equal(old.status,'stale_result');
+      assert.equal((await latest).status,'renamed');
+      assert.equal(JSON.parse(readFileSync(stateFile)).lastUserId,nextTurn);
+      continue;
+    }
+    if (scenario==='empty') {
+      const result=await processThread({...event,turn_id:turn},true,async()=>{
+        await setName('手动保留');
+        return decision;
+      });
+      assert.equal(result.status,'stale_result');
+    } else if (scenario==='failed') {
+      cli('select','test-invalid');
+      await hook('Stop',event,1);
+      assert.ok(JSON.parse(readFileSync(stateFile)).initialTitleHash);
+      cli('select','default');
+    } else {
+      // An interrupted first turn produces no Stop. Its initial name remains in the index.
+      const aborted=records.slice(0,-1).concat([['event_msg',{type:'turn_aborted',turn_id:turn,reason:'interrupted'}]]);
+      writeFileSync(transcript,aborted.map(record).join('').replaceAll(id,threadId));
+      if (scenario==='manual' || scenario==='restored') await setName('手动保留');
+      if (scenario==='restored') await setName('修复邮箱注册');
+    }
+    appendFileSync(transcript,second);
+    const before=calls;
+    await hook('Stop',{...event,turn_id:nextTurn});
+    const manual=['manual','restored','empty'].includes(scenario);
+    assert.equal(cli('status',threadId).last.status,manual?'manual_title':'renamed',scenario);
+    assert.equal(calls-before,manual?0:1);
+    const current=await withServer(async rpc=>(await rpc('thread/read',{threadId})).thread.name);
+    const protectedName=scenario==='restored'?'修复邮箱注册':'手动保留';
+    assert.equal(current,manual?protectedName:'🧩 邮箱注册｜修复验证');
+    if (!manual) assert.equal(JSON.parse(readFileSync(stateFile)).initialTitleHash,undefined);
+  }
+  console.log('OK overlapping Stops, retry after failure or interruption, and edits before the first Stop');
   panel=spawn(process.execPath,[join(pulse,'panel.mjs'),id],opts);
   panel.stderr.pipe(process.stderr);
   const url=String((await once(panel.stdout,'data'))[0]).trim();

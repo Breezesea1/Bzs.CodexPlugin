@@ -2,6 +2,7 @@ import {join} from 'node:path';
 import {directory,exclusive,load,save} from './state.mjs';
 
 const path = join(directory,'routing.json');
+export const namingBudgetMs = 270000;
 export const lastRunFile = join(directory,'last-run.json');
 export function routingState() {
   return load(path,{cursor:0,failures:{}});
@@ -14,7 +15,7 @@ async function update(change) {
     const result = change(state);
     save(path,state);
     return result;
-  },12);
+  });
 }
 
 function ordered(settings,state,now,random) {
@@ -55,7 +56,7 @@ function failureCode(error) {
 }
 
 export async function schedule(settings,attempt,{
-  apply=false,attempts=[],now=Date.now,random=Math.random,deadline=now()+210000,
+  apply=false,attempts=[],now=Date.now,random=Math.random,deadline=now()+namingBudgetMs,
   beforeAttempt=()=>{},
 }={}) {
   const multi = !!settings.models;

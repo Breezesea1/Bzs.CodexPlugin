@@ -141,6 +141,7 @@ export async function runNaming({backend,selection,schedule=attempt=>attempt(sel
   // 上轮 rename 后宿主异步落库：pendingTitle 与当前标题一致时才确认成功
   if(state.pendingTitle===before.title) {
     state.lastTitle=before.title;state.lastFingerprint=state.pendingFingerprint;
+    delete state.initialTitleHash;
     delete state.pendingTitle;delete state.pendingFingerprint;
     if(apply)await backend.saveState(state);
   }
@@ -178,6 +179,7 @@ export async function runNaming({backend,selection,schedule=attempt=>attempt(sel
     if(verified.title!==candidate.title)throw new Error("Codex 改名后读回不一致");
     result.status="renamed";
   }else result.status="kept";
+  delete state.initialTitleHash;
   await backend.saveState({...state,lastFingerprint:before.fingerprint,lastTitle:candidate.title,lastUserId:before.latestUserId,updatedAt:new Date().toISOString()});
   return result;
 }

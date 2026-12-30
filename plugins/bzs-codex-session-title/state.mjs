@@ -79,16 +79,19 @@ export function updateConfig(change) {
     const next = validateConfig(change(current));
     if (JSON.stringify(next) !== JSON.stringify(current)) save(configFile,next);
     return next;
-  },12);
+  });
 }
-export async function exclusive(lock, task, retries=450) {
+// Settings and routing hold short locks. A Stop waiting for the previous
+// turn shares its own absolute deadline with the calls that follow.
+export async function exclusive(lock, task, {deadline=Date.now()+3000}={}) {
   mkdirSync(directory,{recursive:true,mode:0o700});
-  for (let i=0;;i++) {
+  for (;;) {
     try { writeFileSync(lock,String(process.pid),{flag:'wx'}); break; }
     catch (e) {
       if (e.code !== 'EEXIST') throw e;
-      if (i >= retries) throw Object.assign(new Error('Headline busy: '+lock),{code:'EBUSY'});
-      await wait(250);
+      const remaining = deadline-Date.now();
+      if (remaining <= 0) throw Object.assign(new Error('Headline busy: '+lock),{code:'EBUSY'});
+      await wait(Math.min(250,remaining));
     }
   }
   try {return await task();} finally {unlinkSync(lock);}

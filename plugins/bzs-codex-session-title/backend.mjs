@@ -1,12 +1,13 @@
 import {createHash} from 'node:crypto';
 import {realpathSync} from 'node:fs';
-import {basename} from 'node:path';
+import {open} from 'node:fs/promises';
+import {basename,join} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {runNaming} from './naming.mjs';
 import {withServer} from './rpc.mjs';
 import {renameOnDesktop} from './desktop.mjs';
 import {generate} from './model.mjs';
-import {schedule,lastRunFile} from './routing.mjs';
+import {schedule,lastRunFile,namingBudgetMs} from './routing.mjs';
 import {directory,load,save,config,files,exclusive} from './state.mjs';
 
 export function matchesTranscript(threadPath, hookPath) {
@@ -29,10 +30,37 @@ export function project(turn) {
   return {id:turn.id,user:user.join('\n'),assistant};
 }
 
+// A first turn can end without Stop. Check for edits before the first decision,
+// including a manual rename back to the desktop's original title.
+async function hasDifferentTitle(threadId,title) {
+  const path = join(directory,'..','..','session_index.jsonl');
+  let index;
+  try {
+    index = await open(path,'r');
+  } catch (error) {
+    if (error.code === 'ENOENT') return false;
+    throw error;
+  }
+  try {
+    for await (const line of index.readLines()) {
+      if (!line.includes(threadId)) continue;
+      let entry;
+      try { entry = JSON.parse(line); }
+      catch { continue; } // The last append may be incomplete.
+      if (entry?.id === threadId && typeof entry.thread_name === 'string' && entry.thread_name !== title) {
+        return true;
+      }
+    }
+    return false;
+  } finally {
+    await index.close();
+  }
+}
+
 export async function processThread(event,apply=false,model=generate) {
   const threadId = event.session_id;
   const paths = files(threadId);
-  const deadline = Date.now()+210000;
+  const deadline = Date.now()+namingBudgetMs;
   const attempts = [];
   let renameVia;
   return exclusive(paths.lock,async () => {
@@ -46,7 +74,7 @@ export async function processThread(event,apply=false,model=generate) {
     } finally {
       if (apply && attempts.length) save(lastRunFile,{at:new Date(),attempts});
     }
-  });
+  },{deadline});
 
   async function run() {
     const settings = config();
@@ -76,13 +104,10 @@ export async function processThread(event,apply=false,model=generate) {
         }
         const policy = load(paths.policy,null);
         const fingerprint = createHash('sha256').update(JSON.stringify(turns)).digest('hex');
-        // Only threads seen at startup are eligible for replacing an initial auto-title.
-        const fresh = state.startup && !page.nextCursor && turns.length === 1;
         return {
           title,turns,turnCount:turns.length,latestUserId:last?.id,fingerprint,
           running:last?.status === 'inProgress' || thread.status?.type === 'active',
           deleted:last && ['failed','interrupted'].includes(last.status),
-          manualOverride:!!title && !fresh && !state.lastFingerprint && state.pendingTitle !== title,
           titlePolicy:typeof policy?.locked === 'boolean' ? policy : null,project:basename(thread.cwd),
         };
       }
@@ -93,6 +118,19 @@ export async function processThread(event,apply=false,model=generate) {
         initial = await read();
       }
       if (!initial.turns.some(turn => turn.user.trim())) return {status:'empty'};
+      if (!state.lastFingerprint && !state.locked && !initial.titlePolicy && state.pendingTitle !== initial.title) {
+        initial.manualOverride = !!initial.title;
+        if (state.startup) {
+          // Persist even an empty baseline before the model can fail or become stale.
+          const titleHash = createHash('sha256').update(initial.title).digest('hex');
+          initial.manualOverride = (state.initialTitleHash !== undefined && state.initialTitleHash !== titleHash) ||
+            await hasDifferentTitle(threadId,initial.title);
+          if (apply && !initial.manualOverride && state.initialTitleHash === undefined) {
+            state.initialTitleHash = titleHash;
+            save(paths.state,state);
+          }
+        }
+      }
       const backend = {
         read:opts => opts ? read(opts) : initial,
         generate:(context,selected) => model(context,selected,directory),

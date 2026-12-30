@@ -1,6 +1,6 @@
 {
   "name": "bzs-codex-session-title",
-  "version": "1.3.0",
+  "version": "1.3.1",
   "description": "每轮结束后自动更新标题，可在插件设置中选择命名模型、调度策略和超时。",
   "author": {
     "name": "Bzs"
