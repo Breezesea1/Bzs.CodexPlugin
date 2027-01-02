@@ -1,7 +1,9 @@
-import {mkdirSync,readFileSync,writeFileSync,renameSync,unlinkSync} from 'node:fs';
+import {createServer} from 'node:net';
+import {closeSync,fstatSync,linkSync,mkdirSync,openSync,readFileSync,realpathSync,
+  renameSync,statSync,unlinkSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import {homedir} from 'node:os';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {setTimeout as wait} from 'node:timers/promises';
 
 export const directory = join(process.env.CODEX_HOME || join(homedir(),'.codex'),'bzs','headline');
@@ -81,18 +83,78 @@ export function updateConfig(change) {
     return next;
   });
 }
-// Settings and routing hold short locks. A Stop waiting for the previous
-// turn shares its own absolute deadline with the calls that follow.
+
+// Only competing recoveries need a guard. The OS releases it on process exit.
+function guardPath() {
+  const key=createHash('sha256').update(realpathSync.native(directory).toLowerCase()).digest('hex');
+  return process.platform === 'win32'
+    ? String.raw`\\.\pipe\bzs-headline-acquire-v1`+key
+    : '\0bzs-headline-acquire-v1'+key;
+}
+
+function exited(lock) {
+  let fd;
+  try {
+    fd=openSync(lock,'r');
+    const value=readFileSync(fd,'utf8');
+    if (!/^[1-9]\d{0,9}$/.test(value) || Number(value)>0x7fffffff) return false;
+    try { process.kill(Number(value),0); return false; }
+    catch (error) { if (error.code!=='ESRCH') return false; }
+    // An older client can release the file and exit during the PID probe.
+    // Keep its handle open so a replacement cannot reuse its file identity.
+    const owner=fstatSync(fd,{bigint:true});
+    const current=statSync(lock,{bigint:true});
+    return owner.ino===current.ino && owner.dev===current.dev;
+  } catch {
+    return false;
+  } finally {
+    if (fd!==undefined) closeSync(fd);
+  }
+}
+
+function publish(lock) {
+  // Publish a complete legacy PID even if killed during the write.
+  const tmp=lock+'.'+randomUUID();
+  writeFileSync(tmp,String(process.pid),{flag:'wx',mode:0o600});
+  try {
+    linkSync(tmp,lock);
+    return true;
+  } catch (error) {
+    if (error.code!=='EEXIST') throw error;
+    return false;
+  } finally { unlinkSync(tmp); }
+}
+
+async function tryAcquire(lock,deadline) {
+  if (Date.now()>=deadline) return false;
+  if (publish(lock)) return true;
+  if (!exited(lock)) return false;
+  const guard=createServer(socket=>socket.destroy());
+  try {
+    await new Promise((resolve,reject)=>{
+      guard.once('error',reject);
+      guard.listen({path:guardPath(),exclusive:true},resolve);
+    });
+  } catch (error) {
+    if (error.code==='EADDRINUSE') return false;
+    throw error;
+  }
+  try {
+    if (Date.now()>=deadline || !exited(lock)) return false;
+    unlinkSync(lock);
+    return publish(lock);
+  } finally {
+    await new Promise(resolve=>guard.close(resolve));
+  }
+}
+
+// Settings and routing hold short locks. A Stop shares its absolute deadline.
 export async function exclusive(lock, task, {deadline=Date.now()+3000}={}) {
   mkdirSync(directory,{recursive:true,mode:0o700});
-  for (;;) {
-    try { writeFileSync(lock,String(process.pid),{flag:'wx'}); break; }
-    catch (e) {
-      if (e.code !== 'EEXIST') throw e;
-      const remaining = deadline-Date.now();
-      if (remaining <= 0) throw Object.assign(new Error('Headline busy: '+lock),{code:'EBUSY'});
-      await wait(Math.min(250,remaining));
-    }
+  while (!await tryAcquire(lock,deadline)) {
+    const remaining=deadline-Date.now();
+    if (remaining<=0) throw Object.assign(new Error('Headline busy: '+lock),{code:'EBUSY'});
+    await wait(Math.min(250,remaining));
   }
   try {return await task();} finally {unlinkSync(lock);}
 }

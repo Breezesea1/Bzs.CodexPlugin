@@ -18,13 +18,16 @@ const {withServer,executable}=await import('../plugins/bzs-codex-session-title/r
 const opts={windowsHide:true,cwd:home,encoding:'utf8',timeout:30000};
 const codex=(...args)=>JSON.parse(execFileSync(executable(),['plugin',...args,'--json'],opts));
 let calls=0;
+let onRequest;
 const requests=[];
 const mock=createServer(async(req,res)=>{
   if (!req.url.endsWith('/responses')) return res.writeHead(404).end();
   let body='';
   for await (const chunk of req) body+=chunk;
   assert.match(body,/修复邮箱注册/);
+  assert.doesNotMatch(body,/下一轮未完成的内容/);
   calls++;
+  onRequest?.();
   const request=JSON.parse(body);
   requests.push(request.model);
   if (request.model==='test-stalled') return; // The client must terminate this process before falling back.
@@ -148,6 +151,53 @@ try {
   const nextTurn=randomUUID();
   const second=records.slice(1).map(record).join('').replaceAll(turn,nextTurn);
   const {processThread}=await import(pathToFileURL(join(headline,'backend.mjs')));
+  const unfinished=records.slice(1,-1).map(record).join('').replaceAll(turn,nextTurn)
+    .replaceAll('修复邮箱注册','下一轮未完成的内容');
+  for (const scenario of ['during','before','aborted','manual-during','restored-during','locked','managed']) {
+    const threadId=randomUUID();
+    const transcript=file.replace(id,threadId);
+    const event={session_id:threadId,transcript_path:transcript,turn_id:turn};
+    const stateFile=join(home,'bzs','headline',threadId+'.json');
+    const setName=name=>withServer(rpc=>rpc('thread/name/set',{threadId,name}));
+    const readName=()=>withServer(async rpc=>(await rpc('thread/read',{threadId})).thread.name);
+    writeFileSync(transcript,records.map(record).join('').replaceAll(id,threadId));
+    await hook('SessionStart',{...event,source:'startup'});
+    await setName('修复邮箱注册');
+    const startNext=()=>appendFileSync(transcript,unfinished);
+    if (scenario==='before' || scenario==='during') {
+      if (scenario==='before') startNext();
+      else onRequest=startNext;
+      try { await hook('Stop',event); }
+      finally { onRequest=undefined; }
+      assert.equal(cli('status',threadId).last.status,'renamed',scenario);
+      assert.equal(await readName(),'🧩 邮箱注册｜修复验证');
+      assert.equal(JSON.parse(readFileSync(stateFile)).lastUserId,turn);
+      const active=await processThread({session_id:threadId},false,assert.fail);
+      assert.equal(active.status,'running');
+      continue;
+    }
+    if (scenario==='managed') {
+      await hook('Stop',event);
+      event.turn_id=randomUUID();
+      appendFileSync(transcript,second.replaceAll(nextTurn,event.turn_id));
+    }
+    const original=await readName();
+    const result=await processThread(event,true,async()=>{
+      startNext();
+      if (scenario==='aborted') {
+        appendFileSync(transcript,record(['event_msg',{type:'turn_aborted',turn_id:nextTurn,reason:'interrupted'}]));
+      }
+      if (scenario==='manual-during' || scenario==='restored-during') await setName('手动保留');
+      if (scenario==='restored-during') await setName(original);
+      if (scenario==='locked') cli('lock',threadId);
+      return {finishReason:'stop',text:JSON.stringify({action:'rename',title:'🧩 邮箱注册｜调整验证流程',reason:'用户目标'})};
+    });
+    const expected={aborted:'interrupted','manual-during':'stale_result','restored-during':'manual_title',
+      locked:'locked',managed:'stale_result'};
+    assert.equal(result.status,expected[scenario],scenario);
+    assert.equal(await readName(),scenario==='manual-during'?'手动保留':original);
+  }
+  console.log('OK first Stop across a live turn, genuine interruption, manual edits and locks');
   for (const scenario of ['failed','interrupted','manual','restored','empty','overlap']) {
     const threadId=randomUUID();
     const transcript=file.replace(id,threadId);

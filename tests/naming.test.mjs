@@ -125,6 +125,13 @@ test("runNaming：空会话与运行中直接跳过",async()=>{
   assert.equal((await runNaming({backend:c.backend,selection:{}})).status,"archived");
 });
 
+test("failed and interrupted turns are distinct from archived sessions",async()=>{
+  for(const status of ["failed","interrupted"]) {
+    const {backend}=makeBackend({read:async()=>({...baseRead,turnStatus:status}),generate:assert.fail});
+    assert.equal((await runNaming({backend})).status,status);
+  }
+});
+
 test("runNaming：锁定的会话不生成",async()=>{
   const gen=async()=>{throw new Error("不应调用");};
   const policyRead={...baseRead,titlePolicy:{locked:true}};
